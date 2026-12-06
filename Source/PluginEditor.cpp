@@ -6,7 +6,6 @@ TripleVerbAudioProcessorEditor::TripleVerbAudioProcessorEditor(TripleVerbAudioPr
       visualizer(p)
 {
     setLookAndFeel(&lookAndFeel);
-    setSize(940, 584);
 
     addAndMakeVisible(visualizer);
     setupPresetBar();
@@ -52,6 +51,9 @@ TripleVerbAudioProcessorEditor::TripleVerbAudioProcessorEditor(TripleVerbAudioPr
     audioProcessor.apvts.addParameterListener("era",     this);
 
     updateHardwareSwitches();
+
+    // Call setSize last so resized() lays out all dynamically added knobs
+    setSize(940, 584);
 }
 
 TripleVerbAudioProcessorEditor::~TripleVerbAudioProcessorEditor() {
@@ -97,16 +99,34 @@ void TripleVerbAudioProcessorEditor::setupPresetBar() {
             audioProcessor.getPresetManager().loadPreset(filteredPresetIndices[static_cast<size_t>(sel)]);
     };
 
-    prevBtn.onClick = [this] {
-        audioProcessor.getPresetManager().prevPreset();
-        categoryBox.setSelectedId(1, juce::dontSendNotification);
-        refreshPresetDropdown();
+    auto stepCategoryPreset = [this](int delta) {
+        if (filteredPresetIndices.empty())
+            return;
+
+        auto& pm = audioProcessor.getPresetManager();
+        const int curGlobal = pm.getCurrentPresetIndex();
+        int curPos = -1;
+
+        for (size_t i = 0; i < filteredPresetIndices.size(); ++i) {
+            if (filteredPresetIndices[i] == curGlobal) {
+                curPos = static_cast<int>(i);
+                break;
+            }
+        }
+
+        const int count = static_cast<int>(filteredPresetIndices.size());
+        int nextPos = 0;
+        if (curPos < 0)
+            nextPos = (delta > 0) ? 0 : (count - 1);
+        else
+            nextPos = (curPos + delta + count) % count;
+
+        pm.loadPreset(filteredPresetIndices[static_cast<size_t>(nextPos)]);
+        presetBox.setSelectedId(nextPos + 1, juce::dontSendNotification);
     };
-    nextBtn.onClick = [this] {
-        audioProcessor.getPresetManager().nextPreset();
-        categoryBox.setSelectedId(1, juce::dontSendNotification);
-        refreshPresetDropdown();
-    };
+
+    prevBtn.onClick = [stepCategoryPreset] { stepCategoryPreset(-1); };
+    nextBtn.onClick = [stepCategoryPreset] { stepCategoryPreset(+1); };
     initBtn.onClick = [this] { audioProcessor.getPresetManager().initPreset(); };
     saveBtn.onClick = [this] { promptSaveUserPreset(); };
 
