@@ -31,7 +31,7 @@ private:
     void setChoiceParam(const char* paramID, int index);
     void promptSaveUserPreset();
 
-    TripleVerbAudioProcessor& processor;
+    TripleVerbAudioProcessor& audioProcessor;
     TripleVerbLookAndFeel lookAndFeel;
     TailVisualizer visualizer;
 
