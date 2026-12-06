@@ -2,7 +2,7 @@
 
 TripleVerbAudioProcessorEditor::TripleVerbAudioProcessorEditor(TripleVerbAudioProcessor& p)
     : AudioProcessorEditor(&p),
-      processor(p),
+      audioProcessor(p),
       visualizer(p)
 {
     setLookAndFeel(&lookAndFeel);
@@ -47,17 +47,17 @@ TripleVerbAudioProcessorEditor::TripleVerbAudioProcessorEditor(TripleVerbAudioPr
     addKnob("width",     "WIDTH",     "");
     addKnob("mix",       "MIX",       "");
 
-    processor.apvts.addParameterListener("engine",  this);
-    processor.apvts.addParameterListener("subMode", this);
-    processor.apvts.addParameterListener("era",     this);
+    audioProcessor.apvts.addParameterListener("engine",  this);
+    audioProcessor.apvts.addParameterListener("subMode", this);
+    audioProcessor.apvts.addParameterListener("era",     this);
 
     updateHardwareSwitches();
 }
 
 TripleVerbAudioProcessorEditor::~TripleVerbAudioProcessorEditor() {
-    processor.apvts.removeParameterListener("engine",  this);
-    processor.apvts.removeParameterListener("subMode", this);
-    processor.apvts.removeParameterListener("era",     this);
+    audioProcessor.apvts.removeParameterListener("engine",  this);
+    audioProcessor.apvts.removeParameterListener("subMode", this);
+    audioProcessor.apvts.removeParameterListener("era",     this);
     setLookAndFeel(nullptr);
 }
 
@@ -77,12 +77,12 @@ void TripleVerbAudioProcessorEditor::addKnob(const juce::String& paramID,
     addAndMakeVisible(k->label);
 
     k->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-        processor.apvts, paramID, k->slider);
+        audioProcessor.apvts, paramID, k->slider);
     knobs.push_back(std::move(k));
 }
 
 void TripleVerbAudioProcessorEditor::setupPresetBar() {
-    auto& pm = processor.getPresetManager();
+    auto& pm = audioProcessor.getPresetManager();
     auto categories = pm.getCategories();
 
     categoryBox.clear();
@@ -94,20 +94,20 @@ void TripleVerbAudioProcessorEditor::setupPresetBar() {
     presetBox.onChange = [this] {
         const int sel = presetBox.getSelectedItemIndex();
         if (sel >= 0 && sel < static_cast<int>(filteredPresetIndices.size()))
-            processor.getPresetManager().loadPreset(filteredPresetIndices[static_cast<size_t>(sel)]);
+            audioProcessor.getPresetManager().loadPreset(filteredPresetIndices[static_cast<size_t>(sel)]);
     };
 
     prevBtn.onClick = [this] {
-        processor.getPresetManager().prevPreset();
+        audioProcessor.getPresetManager().prevPreset();
         categoryBox.setSelectedId(1, juce::dontSendNotification);
         refreshPresetDropdown();
     };
     nextBtn.onClick = [this] {
-        processor.getPresetManager().nextPreset();
+        audioProcessor.getPresetManager().nextPreset();
         categoryBox.setSelectedId(1, juce::dontSendNotification);
         refreshPresetDropdown();
     };
-    initBtn.onClick = [this] { processor.getPresetManager().initPreset(); };
+    initBtn.onClick = [this] { audioProcessor.getPresetManager().initPreset(); };
     saveBtn.onClick = [this] { promptSaveUserPreset(); };
 
     addAndMakeVisible(categoryBox);
@@ -121,7 +121,7 @@ void TripleVerbAudioProcessorEditor::setupPresetBar() {
 }
 
 void TripleVerbAudioProcessorEditor::refreshPresetDropdown() {
-    auto& pm = processor.getPresetManager();
+    auto& pm = audioProcessor.getPresetManager();
     auto cat = categoryBox.getText();
     if (cat.isEmpty()) cat = "All";
 
@@ -154,8 +154,8 @@ void TripleVerbAudioProcessorEditor::promptSaveUserPreset() {
         if (safeThis == nullptr) return;
         if (result == 1) {
             auto name = aw->getTextEditorContents("presetName");
-            if (safeThis->processor.getPresetManager().saveUserPreset(name)) {
-                auto cats = safeThis->processor.getPresetManager().getCategories();
+            if (safeThis->audioProcessor.getPresetManager().saveUserPreset(name)) {
+                auto cats = safeThis->audioProcessor.getPresetManager().getCategories();
                 safeThis->categoryBox.clear(juce::dontSendNotification);
                 for (int i = 0; i < cats.size(); ++i)
                     safeThis->categoryBox.addItem(cats[i], i + 1);
@@ -167,7 +167,7 @@ void TripleVerbAudioProcessorEditor::promptSaveUserPreset() {
 }
 
 void TripleVerbAudioProcessorEditor::setChoiceParam(const char* paramID, int index) {
-    if (auto* param = processor.apvts.getParameter(paramID))
+    if (auto* param = audioProcessor.apvts.getParameter(paramID))
         param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(index)));
 }
 
@@ -179,9 +179,9 @@ void TripleVerbAudioProcessorEditor::parameterChanged(const juce::String&, float
 }
 
 void TripleVerbAudioProcessorEditor::updateHardwareSwitches() {
-    const int engine  = std::clamp(static_cast<int>(processor.apvts.getRawParameterValue("engine")->load()), 0, 2);
-    const int subMode = std::clamp(static_cast<int>(processor.apvts.getRawParameterValue("subMode")->load()), 0, 3);
-    const int era     = std::clamp(static_cast<int>(processor.apvts.getRawParameterValue("era")->load()), 0, 2);
+    const int engine  = std::clamp(static_cast<int>(audioProcessor.apvts.getRawParameterValue("engine")->load()), 0, 2);
+    const int subMode = std::clamp(static_cast<int>(audioProcessor.apvts.getRawParameterValue("subMode")->load()), 0, 3);
+    const int era     = std::clamp(static_cast<int>(audioProcessor.apvts.getRawParameterValue("era")->load()), 0, 2);
 
     static const char* subLabels[3][4] = {
         { "ROOM",   "CHAMBER",  "HALL",    "CATHEDRAL" },
