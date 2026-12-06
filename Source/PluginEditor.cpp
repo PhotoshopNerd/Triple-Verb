@@ -225,18 +225,53 @@ void TripleVerbAudioProcessorEditor::paint(juce::Graphics& g) {
     const int w = getWidth();
     const int h = getHeight();
     constexpr int cheekW = 28;
+    const float plateX = static_cast<float>(cheekW);
+    const float plateW = static_cast<float>(w - cheekW * 2);
+    const float plateH = static_cast<float>(h);
 
-    // Anodized charcoal-obsidian faceplate
-    juce::ColourGradient plateGrad(juce::Colour(0xFF1D1F22), 0.0f, 0.0f,
-                                   juce::Colour(0xFF121416), 0.0f, static_cast<float>(h), false);
+    // Anodized charcoal-obsidian faceplate base
+    juce::ColourGradient plateGrad(juce::Colour(0xFF23262B), 0.0f, 0.0f,
+                                   juce::Colour(0xFF101114), 0.0f, plateH, false);
     g.setGradientFill(plateGrad);
     g.fillRect(cheekW, 0, w - cheekW * 2, h);
 
+    // Overhead studio spotlight wash shining down from top-center
+    {
+        const float lightCx = static_cast<float>(w) * 0.50f;
+        const float lightCy = 26.0f;
+        const float lightRadius = static_cast<float>(w) * 0.62f;
+
+        juce::ColourGradient overheadSpot(juce::Colour(0xFFF3F5F8).withAlpha(0.11f),
+                                          lightCx, lightCy,
+                                          juce::Colour(0xFF101114).withAlpha(0.0f),
+                                          lightCx + lightRadius, lightCy + lightRadius * 0.85f,
+                                          true);
+        overheadSpot.addColour(0.35, juce::Colour(0xFFE6EAF0).withAlpha(0.06f));
+        overheadSpot.addColour(0.70, juce::Colour(0xFFD0D6E0).withAlpha(0.02f));
+        g.setGradientFill(overheadSpot);
+        g.fillRect(cheekW, 0, w - cheekW * 2, h);
+
+        // Subtle lower-corner vignette to accentuate top-down light falloff
+        juce::ColourGradient vignette(juce::Colours::transparentBlack,
+                                      lightCx, static_cast<float>(h) * 0.28f,
+                                      juce::Colours::black.withAlpha(0.28f),
+                                      plateX, plateH,
+                                      true);
+        g.setGradientFill(vignette);
+        g.fillRect(cheekW, 0, w - cheekW * 2, h);
+    }
+
+    // Crisp overhead top-edge catch-light across the faceplate
+    g.setColour(juce::Colours::white.withAlpha(0.10f));
+    g.drawHorizontalLine(0, plateX, plateX + plateW);
+
     TripleVerbLookAndFeel::drawWalnutCheeks(g, w, h, cheekW);
 
-    // Subtle vintage brass top trim rule
-    g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.28f));
+    // Subtle vintage brass top trim rule with overhead specular highlight
+    g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.32f));
     g.drawHorizontalLine(74, 46.0f, static_cast<float>(w - 46));
+    g.setColour(juce::Colours::white.withAlpha(0.05f));
+    g.drawHorizontalLine(75, 46.0f, static_cast<float>(w - 46));
 
     // Upscale Vintage Nameplate:
     // Line 1: Developer name in wide-tracked brushed vintage brass
@@ -255,26 +290,42 @@ void TripleVerbAudioProcessorEditor::paint(juce::Graphics& g) {
         g.setFont(titleFont);
 
         // Embossed dark drop shadow
-        g.setColour(juce::Colours::black.withAlpha(0.75f));
+        g.setColour(juce::Colours::black.withAlpha(0.78f));
         g.drawText("TRIPLE-VERB", 47, 30, 260, 36, juce::Justification::left);
 
         // Warm antique ivory face
-        g.setColour(juce::Colour(0xFFF5EFE4));
+        g.setColour(juce::Colour(0xFFF7F2E8));
         g.drawText("TRIPLE-VERB", 46, 28, 260, 36, juce::Justification::left);
     }
 
+    // Subtle overhead bezel shadow & bottom catch-light around Tail Visualizer
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.drawRoundedRectangle(45.0f, 85.0f, 850.0f, 104.0f, 4.0f, 1.5f);
+    g.setColour(juce::Colours::white.withAlpha(0.08f));
+    g.drawHorizontalLine(189, 47.0f, 893.0f);
+
     auto drawSectionBox = [&](int x, int y, int bw, int bh, const juce::String& title) {
-        g.setColour(juce::Colour(0xFF2F3238));
+        // Outer recessed shadow + main border
+        g.setColour(juce::Colours::black.withAlpha(0.40f));
+        g.drawRoundedRectangle(static_cast<float>(x), static_cast<float>(y) + 1.0f,
+                               static_cast<float>(bw), static_cast<float>(bh), 4.0f, 1.0f);
+
+        g.setColour(juce::Colour(0xFF343840));
         g.drawRoundedRectangle(static_cast<float>(x), static_cast<float>(y),
                                static_cast<float>(bw), static_cast<float>(bh), 4.0f, 1.0f);
-        g.setColour(juce::Colour(0xFF17191C));
+
+        // Overhead catch-light along top border of section box
+        g.setColour(juce::Colours::white.withAlpha(0.08f));
+        g.drawHorizontalLine(y, static_cast<float>(x + 4), static_cast<float>(x + bw - 4));
+
+        g.setColour(juce::Colour(0xFF191C20));
         g.fillRect(x + 10, y - 7, 124, 14);
-        g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.85f));
+        g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.88f));
         g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         g.drawText(title, x + 12, y - 8, 120, 16, juce::Justification::centred);
     };
 
-    g.setColour(juce::Colour(0xFFA2A6AE));
+    g.setColour(juce::Colour(0xFFB4B8C0));
     g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
     g.drawText("ENGINE TOPOLOGY", 46, 198, 240, 14, juce::Justification::left);
     g.drawText("VOICING / ALGORITHM", 312, 198, 320, 14, juce::Justification::left);

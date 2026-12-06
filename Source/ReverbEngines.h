@@ -96,15 +96,17 @@ public:
         bassCoeff = std::clamp(p.bassDamp * 0.015f, 0.0001f, 0.02f);
         bassAmt   = p.bassDamp;
         modSamp   = p.modDepth * 0.0028f * sampleRate;
-        inGain    = 0.35f + 0.25f * p.diffusion;
 
         const float baseInc = juce::MathConstants<float>::twoPi * p.modRate / sampleRate;
         const float safeDecay = std::max(0.15f, p.decay);
 
+        float avgFb = 0.0f;
         for (int i = 0; i < 8; ++i) {
             const float lineSec = baseMs[i] * sc * 0.001f;
             baseDelaySamp[static_cast<size_t>(i)] = lineSec * sampleRate;
-            fbGain[static_cast<size_t>(i)] = std::clamp(std::pow(10.0f, -3.0f * lineSec / safeDecay), 0.1f, 0.992f);
+            const float g = std::clamp(std::pow(10.0f, -3.0f * lineSec / safeDecay), 0.1f, 0.992f);
+            fbGain[static_cast<size_t>(i)] = g;
+            avgFb += g;
 
             const float inc = baseInc * (0.85f + 0.04f * static_cast<float>(i));
             lfoCosInc[static_cast<size_t>(i)] = std::cos(inc);
@@ -119,6 +121,11 @@ public:
                 lfoCos[static_cast<size_t>(i)] *= invMag;
             }
         }
+
+        // Decay-dependent input gain compensation prevents steady-state energy buildup
+        avgFb *= 0.125f;
+        const float decayComp = std::clamp(std::sqrt(std::max(0.01f, 1.0f - avgFb * avgFb)), 0.15f, 1.0f);
+        inGain = (0.35f + 0.25f * p.diffusion) * decayComp;
     }
 
     inline void processSample(float inL, float inR, float& outL, float& outR) noexcept {
@@ -155,11 +162,12 @@ public:
         const float injL = inL * inGain;
         const float injR = inR * inGain;
         for (int i = 0; i < 8; ++i) {
-            delays[static_cast<size_t>(i)].push(x[i] * invSqrt8 + ((i & 1) == 0 ? injL : injR));
+            x[i] *= invSqrt8;
+            delays[static_cast<size_t>(i)].push(x[i] + ((i & 1) == 0 ? injL : injR));
         }
 
-        outL = (x[0] + x[2] - x[4] + x[6]) * 0.35f;
-        outR = (x[1] - x[3] + x[5] + x[7]) * 0.35f;
+        outL = (x[0] + x[2] - x[4] + x[6]) * 0.5f;
+        outR = (x[1] - x[3] + x[5] + x[7]) * 0.5f;
     }
 
 private:
