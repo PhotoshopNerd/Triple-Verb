@@ -1,4 +1,4 @@
-name: Build VST3
+name: Build VST3 & AU
 
 on:
   push:
@@ -44,17 +44,28 @@ jobs:
       - name: Configure CMake
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
 
-      - name: Build VST3
+      - name: Build Plugins
         run: cmake --build build --config Release --parallel
 
-      - name: Collect VST3 artifacts
+      - name: Collect plugin artifacts
         shell: bash
         run: |
           mkdir -p artifacts
-          find build -name "*.vst3" -exec cp -r {} artifacts/ \;
+          find build \( -name "*.vst3" -o -name "*.component" \) -exec cp -R {} artifacts/ \; -prune
 
-      - name: Upload VST3 artifact
+      - name: Re-sign and package macOS plugins
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for bundle in artifacts/*.vst3 artifacts/*.component; do
+            codesign --force --deep --sign - "$bundle"
+            ditto -c -k --keepParent "$bundle" "${bundle}.zip"
+            rm -rf "$bundle"
+          done
+
+      - name: Upload plugin artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: VST3-${{ matrix.os }}
-          path: artifacts/*.vst3
+          name: Triple-Verb-${{ matrix.os }}
+          path: artifacts/*
