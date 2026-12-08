@@ -23,44 +23,49 @@ public:
 
     void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                           float sliderPosProportional, float rotaryStartAngle,
-                          float rotaryEndAngle, juce::Slider&) override {
+                          float rotaryEndAngle, juce::Slider& slider) override {
+        const bool isCompact = static_cast<bool>(slider.getProperties().getWithDefault("compactKnob", false));
+
         const auto bounds = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y),
                                                    static_cast<float>(width), static_cast<float>(height));
         const float cx = bounds.getCentreX();
         const float cy = bounds.getCentreY();
-        const float radius = std::min(bounds.getWidth(), bounds.getHeight()) * 0.40f;
+        const float radius = std::min(bounds.getWidth(), bounds.getHeight()) * (isCompact ? 0.43f : 0.40f);
         const float angle = rotaryStartAngle + sliderPosProportional * (rotaryEndAngle - rotaryStartAngle);
 
         // Crisp radial dial ticks
-        constexpr int numTicks = 11;
+        const int numTicks = isCompact ? 9 : 11;
         for (int i = 0; i < numTicks; ++i) {
             const float t = static_cast<float>(i) / static_cast<float>(numTicks - 1);
             const float tickAngle = rotaryStartAngle + t * (rotaryEndAngle - rotaryStartAngle);
-            const bool isMajor = (i == 0 || i == 5 || i == numTicks - 1);
-            const float rInner = radius + 4.0f;
-            const float rOuter = radius + (isMajor ? 9.5f : 6.5f);
+            const bool isMajor = (i == 0 || i == (numTicks / 2) || i == numTicks - 1);
+            const float rInner = radius + (isCompact ? 2.0f : 4.0f);
+            const float rOuter = radius + (isCompact ? (isMajor ? 5.2f : 3.5f) : (isMajor ? 9.5f : 6.5f));
 
             g.setColour(isMajor ? juce::Colour(0xFFF0ECE4) : juce::Colour(0xFF8C9098));
             g.drawLine(cx + std::sin(tickAngle) * rInner,
                        cy - std::cos(tickAngle) * rInner,
                        cx + std::sin(tickAngle) * rOuter,
                        cy - std::cos(tickAngle) * rOuter,
-                       isMajor ? 1.55f : 1.0f);
+                       isMajor ? (isCompact ? 1.25f : 1.55f) : 0.9f);
         }
 
         // Directional overhead-lit drop shadow cast slightly downward
+        const float shOff = isCompact ? 2.0f : 3.0f;
         g.setColour(juce::Colours::black.withAlpha(0.32f));
-        g.fillEllipse(cx - radius - 1.0f, cy - radius + 3.0f, (radius + 1.0f) * 2.0f, (radius + 1.0f) * 2.0f);
+        g.fillEllipse(cx - radius - 0.8f, cy - radius + shOff, (radius + 0.8f) * 2.0f, (radius + 0.8f) * 2.0f);
         g.setColour(juce::Colours::black.withAlpha(0.62f));
-        g.fillEllipse(cx - radius + 1.5f, cy - radius + 4.5f, radius * 2.0f, radius * 2.0f);
+        g.fillEllipse(cx - radius + 1.0f, cy - radius + shOff + 1.2f, radius * 2.0f, radius * 2.0f);
 
-        // Fluted Moog-style dark skirt
+        // Fluted Moog-style dark skirt (slim outer flare for compact channel-strip knobs)
         juce::Path skirt;
         constexpr int flutes = 12;
         constexpr int steps = flutes * 8;
+        const float fluteBase = isCompact ? 0.965f : 0.94f;
+        const float fluteAmp  = isCompact ? 0.035f : 0.06f;
         for (int i = 0; i <= steps; ++i) {
             const float a = angle + (juce::MathConstants<float>::twoPi * static_cast<float>(i)) / static_cast<float>(steps);
-            const float fluteR = radius * (0.94f + 0.06f * std::cos(static_cast<float>(flutes) * (a - angle)));
+            const float fluteR = radius * (fluteBase + fluteAmp * std::cos(static_cast<float>(flutes) * (a - angle)));
             const float px = cx + std::sin(a) * fluteR;
             const float py = cy - std::cos(a) * fluteR;
             if (i == 0) skirt.startNewSubPath(px, py);
@@ -77,12 +82,13 @@ public:
         juce::ColourGradient skirtRimGrad(juce::Colour(0xFF666B75), cx, cy - radius,
                                           juce::Colour(0xFF1A1C20), cx, cy + radius, false);
         g.setGradientFill(skirtRimGrad);
-        g.strokePath(skirt, juce::PathStrokeType(0.95f));
+        g.strokePath(skirt, juce::PathStrokeType(isCompact ? 0.75f : 0.95f));
 
-        // Recessed dark collar groove around the silver cap
-        const float capR = radius * 0.70f;
+        // Recessed dark collar groove around the silver cap (thinner dark flare on compact knobs)
+        const float capR = radius * (isCompact ? 0.84f : 0.70f);
+        const float collarPad = isCompact ? 0.85f : 1.3f;
         g.setColour(juce::Colour(0xFF0B0C0E));
-        g.fillEllipse(cx - capR - 1.3f, cy - capR - 1.3f, (capR + 1.3f) * 2.0f, (capR + 1.3f) * 2.0f);
+        g.fillEllipse(cx - capR - collarPad, cy - capR - collarPad, (capR + collarPad) * 2.0f, (capR + collarPad) * 2.0f);
 
         // Shiny spun-aluminum / silver metallic cap
         {
@@ -91,7 +97,6 @@ public:
             capClip.addEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
             g.reduceClipRegion(capClip);
 
-            // Base vertical metallic silver gradient (bright top reflection + subtle lower bounce)
             juce::ColourGradient silverBase(juce::Colour(0xFFFAFAFC), cx, cy - capR,
                                             juce::Colour(0xFFD2D6DD), cx, cy + capR, false);
             silverBase.addColour(0.32, juce::Colour(0xFFD6DBE2));
@@ -100,7 +105,6 @@ public:
             g.setGradientFill(silverBase);
             g.fillEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
 
-            // Anisotropic radial brushed-metal sheen (hourglass specular highlight from top light)
             juce::Path topSpecular;
             topSpecular.startNewSubPath(cx, cy);
             topSpecular.lineTo(cx - capR * 0.72f, cy - capR * 1.15f);
@@ -123,7 +127,6 @@ public:
             g.setGradientFill(botSpecGrad);
             g.fillPath(botSpecular);
 
-            // Side brushed-steel shading for high metallic contrast
             juce::Path leftShade;
             leftShade.startNewSubPath(cx, cy);
             leftShade.lineTo(cx - capR * 1.2f, cy - capR * 0.55f);
@@ -140,40 +143,98 @@ public:
             g.setColour(juce::Colour(0xFF4B5058).withAlpha(0.24f));
             g.fillPath(rightShade);
 
-            // Subtle concentric lathe-turned micro-rings
             g.setColour(juce::Colours::black.withAlpha(0.07f));
-            g.drawEllipse(cx - capR * 0.82f, cy - capR * 0.82f, capR * 1.64f, capR * 1.64f, 0.75f);
-            g.drawEllipse(cx - capR * 0.58f, cy - capR * 0.58f, capR * 1.16f, capR * 1.16f, 0.75f);
+            g.drawEllipse(cx - capR * 0.82f, cy - capR * 0.82f, capR * 1.64f, capR * 1.64f, 0.7f);
+            g.drawEllipse(cx - capR * 0.58f, cy - capR * 0.58f, capR * 1.16f, capR * 1.16f, 0.7f);
             g.setColour(juce::Colours::white.withAlpha(0.14f));
-            g.drawEllipse(cx - capR * 0.70f, cy - capR * 0.70f, capR * 1.40f, capR * 1.40f, 0.75f);
+            g.drawEllipse(cx - capR * 0.70f, cy - capR * 0.70f, capR * 1.40f, capR * 1.40f, 0.7f);
         }
 
         // Crisp overhead specular bevel rim around the silver cap
         juce::ColourGradient capRimGrad(juce::Colours::white.withAlpha(0.88f), cx, cy - capR,
                                         juce::Colour(0xFF52565E).withAlpha(0.85f), cx, cy + capR, false);
         g.setGradientFill(capRimGrad);
-        g.drawEllipse(cx - capR + 0.5f, cy - capR + 0.5f, (capR - 0.5f) * 2.0f, (capR - 0.5f) * 2.0f, 1.15f);
+        g.drawEllipse(cx - capR + 0.5f, cy - capR + 0.5f, (capR - 0.5f) * 2.0f, (capR - 0.5f) * 2.0f, isCompact ? 1.0f : 1.15f);
 
-        // High-contrast pointer: white index on dark skirt + dark machined indicator on silver cap
+        // High-contrast pointer
         const auto rotTransform = juce::AffineTransform::rotation(angle).translated(cx, cy);
 
-        juce::Path skirtPointer;
-        skirtPointer.addRoundedRectangle(-1.5f, -radius * 0.96f, 3.0f, radius * 0.25f, 0.9f);
-        skirtPointer.applyTransform(rotTransform);
-        g.setColour(juce::Colour(0xFFFAF7F0));
-        g.fillPath(skirtPointer);
+        if (!isCompact) {
+            juce::Path skirtPointer;
+            skirtPointer.addRoundedRectangle(-1.5f, -radius * 0.96f, 3.0f, radius * 0.25f, 0.9f);
+            skirtPointer.applyTransform(rotTransform);
+            g.setColour(juce::Colour(0xFFFAF7F0));
+            g.fillPath(skirtPointer);
+        }
 
+        const float ptrW = isCompact ? 2.2f : 2.7f;
         juce::Path capPointer;
-        capPointer.addRoundedRectangle(-1.35f, -capR * 0.92f, 2.7f, capR * 0.62f, 0.9f);
+        capPointer.addRoundedRectangle(-ptrW * 0.5f, -capR * 0.92f, ptrW, capR * 0.65f, 0.8f);
         capPointer.applyTransform(rotTransform);
         g.setColour(juce::Colour(0xFF141619));
         g.fillPath(capPointer);
+    }
+
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float sliderPos, float /*minSliderPos*/, float /*maxSliderPos*/,
+                          const juce::Slider::SliderStyle style, juce::Slider& slider) override {
+        if (style != juce::Slider::LinearHorizontal) {
+            LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, 0.0f, 0.0f, style, slider);
+            return;
+        }
+
+        const float fx = static_cast<float>(x);
+        const float fy = static_cast<float>(y);
+        const float fw = static_cast<float>(width);
+        const float fh = static_cast<float>(height);
+        const float cy = fy + fh * 0.5f;
+
+        // Recessed hardware track slot
+        const float trackH = 6.0f;
+        const auto trackRect = juce::Rectangle<float>(fx + 4.0f, cy - trackH * 0.5f, fw - 8.0f, trackH);
+        g.setColour(juce::Colour(0xFF090A0C));
+        g.fillRoundedRectangle(trackRect, 3.0f);
+        g.setColour(juce::Colour(0xFF33373E));
+        g.drawRoundedRectangle(trackRect, 3.0f, 0.9f);
+
+        // Active vintage brass fill
+        const float fillW = std::clamp(sliderPos - trackRect.getX(), 0.0f, trackRect.getWidth());
+        if (fillW > 1.0f) {
+            auto fillRect = trackRect.withWidth(fillW).reduced(0.8f);
+            juce::ColourGradient fillGrad(juce::Colour(0xFFE5B869), fillRect.getX(), fillRect.getY(),
+                                          juce::Colour(0xFFB57C28), fillRect.getX(), fillRect.getBottom(), false);
+            g.setGradientFill(fillGrad);
+            g.fillRoundedRectangle(fillRect, 2.2f);
+        }
+
+        // Brushed-silver hardware fader thumb
+        const float thumbW = 14.0f;
+        const float thumbH = std::min(fh - 4.0f, 22.0f);
+        const float tx = std::clamp(sliderPos - thumbW * 0.5f, fx + 1.0f, fx + fw - thumbW - 1.0f);
+        const auto thumb = juce::Rectangle<float>(tx, cy - thumbH * 0.5f, thumbW, thumbH);
+
+        g.setColour(juce::Colours::black.withAlpha(0.55f));
+        g.fillRoundedRectangle(thumb.translated(0.0f, 2.0f), 2.5f);
+
+        juce::ColourGradient thumbGrad(juce::Colour(0xFFF5F6F8), thumb.getX(), thumb.getY(),
+                                       juce::Colour(0xFF8C929C), thumb.getX(), thumb.getBottom(), false);
+        thumbGrad.addColour(0.45, juce::Colour(0xFFD5DAE2));
+        g.setGradientFill(thumbGrad);
+        g.fillRoundedRectangle(thumb, 2.5f);
+
+        g.setColour(juce::Colour(0xFF2B2E34));
+        g.drawRoundedRectangle(thumb, 2.5f, 1.0f);
+
+        // Dark machined center index line
+        g.setColour(juce::Colour(0xFF141619));
+        g.drawVerticalLine(static_cast<int>(thumb.getCentreX()), thumb.getY() + 3.0f, thumb.getBottom() - 3.0f);
     }
 
     void drawButtonBackground(juce::Graphics& g, juce::Button& button,
                               const juce::Colour&, bool isHighlighted, bool isDown) override {
         auto r = button.getLocalBounds().toFloat().reduced(1.0f);
         const bool active = button.getToggleState();
+        const bool isCompact = static_cast<bool>(button.getProperties().getWithDefault("compactButton", false));
 
         juce::Colour ledCol = button.getProperties().contains("ledColour")
             ? juce::Colour::fromString(button.getProperties()["ledColour"].toString())
@@ -182,7 +243,7 @@ public:
         g.setColour(juce::Colour(0xFF0A0B0D));
         g.fillRoundedRectangle(r, 3.0f);
 
-        auto face = r.reduced(1.5f);
+        auto face = r.reduced(isCompact ? 1.0f : 1.5f);
         juce::Colour topCol = isDown ? juce::Colour(0xFF1A1C20)
                             : active ? juce::Colour(0xFF2D3137)
                                      : (isHighlighted ? juce::Colour(0xFF272A30) : juce::Colour(0xFF212429));
@@ -195,28 +256,33 @@ public:
         g.setColour(active ? ledCol.withAlpha(0.70f) : juce::Colour(0xFF363A42));
         g.drawRoundedRectangle(face, 2.5f, 1.0f);
 
-        // Overhead specular top-edge highlight catch
         g.setColour(juce::Colours::white.withAlpha(active ? 0.18f : 0.10f));
         g.drawHorizontalLine(static_cast<int>(face.getY()) + 1, face.getX() + 2.0f, face.getRight() - 2.0f);
 
-        auto ledBar = juce::Rectangle<float>(face.getX() + 6.0f, face.getY() + 3.0f,
-                                             face.getWidth() - 12.0f, 3.0f);
-        if (active) {
-            g.setColour(ledCol.withAlpha(0.32f));
-            g.fillRoundedRectangle(ledBar.expanded(2.5f, 2.0f), 2.5f);
-            g.setColour(ledCol);
-            g.fillRoundedRectangle(ledBar, 1.5f);
-        } else {
-            g.setColour(juce::Colour(0xFF2C2F34));
-            g.fillRoundedRectangle(ledBar, 1.5f);
+        if (!isCompact) {
+            auto ledBar = juce::Rectangle<float>(face.getX() + 6.0f, face.getY() + 3.0f,
+                                                 face.getWidth() - 12.0f, 3.0f);
+            if (active) {
+                g.setColour(ledCol.withAlpha(0.32f));
+                g.fillRoundedRectangle(ledBar.expanded(2.5f, 2.0f), 2.5f);
+                g.setColour(ledCol);
+                g.fillRoundedRectangle(ledBar, 1.5f);
+            } else {
+                g.setColour(juce::Colour(0xFF2C2F34));
+                g.fillRoundedRectangle(ledBar, 1.5f);
+            }
         }
     }
 
     void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool, bool) override {
-        auto r = button.getLocalBounds().withTrimmedTop(5);
+        const bool isCompact = static_cast<bool>(button.getProperties().getWithDefault("compactButton", false));
+        auto r = isCompact ? button.getLocalBounds() : button.getLocalBounds().withTrimmedTop(5);
         const bool active = button.getToggleState();
-        g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
-        g.setColour(active ? juce::Colour(0xFFFAF6EE) : juce::Colour(0xFFA6AAB2));
+        const bool enabled = button.isEnabled();
+        g.setFont(juce::FontOptions(isCompact ? 10.5f : 11.5f, juce::Font::bold));
+        juce::Colour col = active ? juce::Colour(0xFFFAF6EE) : juce::Colour(0xFFA6AAB2);
+        if (!enabled) col = col.withAlpha(0.35f);
+        g.setColour(col);
         g.drawFittedText(button.getButtonText(), r, juce::Justification::centred, 1);
     }
 
@@ -229,20 +295,20 @@ public:
         g.setColour(juce::Colour(0xFF42413D));
         g.drawRoundedRectangle(r, 3.0f, 1.0f);
 
-        // Overhead specular top catch
         g.setColour(juce::Colours::white.withAlpha(0.08f));
         g.drawHorizontalLine(1, 2.0f, static_cast<float>(width) - 2.0f);
 
         juce::Path arrow;
-        const float ax = static_cast<float>(width) - 14.0f;
+        const float ax = static_cast<float>(width) - 12.0f;
         const float ay = static_cast<float>(height) * 0.5f - 2.0f;
-        arrow.addTriangle(ax - 4.0f, ay, ax + 4.0f, ay, ax, ay + 5.0f);
+        arrow.addTriangle(ax - 3.5f, ay, ax + 3.5f, ay, ax, ay + 4.5f);
         g.setColour(box.findColour(juce::ComboBox::arrowColourId));
         g.fillPath(arrow);
     }
 
-    juce::Font getComboBoxFont(juce::ComboBox&) override {
-        return juce::Font(juce::FontOptions(13.0f, juce::Font::bold));
+    juce::Font getComboBoxFont(juce::ComboBox& box) override {
+        const bool compact = static_cast<bool>(box.getProperties().getWithDefault("compactCombo", false));
+        return juce::Font(juce::FontOptions(compact ? 11.5f : 13.0f, juce::Font::bold));
     }
 
     static void drawWalnutCheeks(juce::Graphics& g, int totalW, int totalH, int cheekW) {
@@ -265,7 +331,6 @@ public:
                 g.drawLine(gx, 0.0f, gx + ((i % 2 == 0) ? 1.5f : -1.5f), static_cast<float>(totalH), 1.4f);
             }
 
-            // Overhead studio light gradient across the wood cheeks
             juce::ColourGradient topLight(juce::Colours::white.withAlpha(0.10f), r.getX(), 0.0f,
                                           juce::Colours::black.withAlpha(0.28f), r.getX(), static_cast<float>(totalH), false);
             g.setGradientFill(topLight);

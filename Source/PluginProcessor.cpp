@@ -8,15 +8,85 @@ TripleVerbAudioProcessor::TripleVerbAudioProcessor()
       apvts(*this, nullptr, "PARAMETERS", createParameterLayout()),
       presetManager(apvts)
 {
+    for (auto& idx : triplePresetIndices)
+        idx.store(-1, std::memory_order_relaxed);
+    initDefaultTriplePresets();
 }
 
 TripleVerbAudioProcessor::~TripleVerbAudioProcessor() {
     cancelPendingUpdate();
 }
 
+void TripleVerbAudioProcessor::initDefaultTriplePresets() {
+    const auto& all = presetManager.getAllPresets();
+    for (int e = 0; e < 3; ++e) {
+        int foundIdx = -1;
+        for (int i = 0; i < static_cast<int>(all.size()); ++i) {
+            if (all[static_cast<size_t>(i)].engine == e) {
+                foundIdx = i;
+                break;
+            }
+        }
+        if (foundIdx >= 0) {
+            setTriplePresetForEngine(e, foundIdx);
+        } else {
+            juce::SpinLock::ScopedLockType lock(triplePresetLock);
+            tripleStates[static_cast<size_t>(e)] = TripleEngineDSPState{};
+            tripleStates[static_cast<size_t>(e)].params.engine = e;
+            triplePresetIndices[static_cast<size_t>(e)].store(-1, std::memory_order_relaxed);
+        }
+    }
+}
+
+void TripleVerbAudioProcessor::setTriplePresetForEngine(int engineId, int globalPresetIndex) {
+    if (engineId < 0 || engineId > 2)
+        return;
+
+    const auto& all = presetManager.getAllPresets();
+    if (globalPresetIndex < 0 || globalPresetIndex >= static_cast<int>(all.size()))
+        return;
+
+    const auto& p = all[static_cast<size_t>(globalPresetIndex)];
+    TripleEngineDSPState st;
+    st.params.engine    = engineId;
+    st.params.subMode   = std::clamp(p.subMode, 0, 3);
+    st.params.era       = std::clamp(p.era, 0, 2);
+    st.params.preDelay  = p.preDelay;
+    st.params.decay     = p.decay;
+    st.params.size      = p.size;
+    st.params.diffusion = p.diffusion;
+    st.params.damping   = p.damping;
+    st.params.bassDamp  = p.bassDamp;
+    st.params.modRate   = p.modRate;
+    st.params.modDepth  = p.modDepth;
+    st.lowCut           = p.lowCut;
+    st.highCut          = p.highCut;
+    st.width            = p.width;
+
+    {
+        juce::SpinLock::ScopedLockType lock(triplePresetLock);
+        tripleStates[static_cast<size_t>(engineId)] = st;
+    }
+    triplePresetIndices[static_cast<size_t>(engineId)].store(globalPresetIndex, std::memory_order_relaxed);
+}
+
+int TripleVerbAudioProcessor::getTriplePresetIndexForEngine(int engineId) const noexcept {
+    if (engineId < 0 || engineId > 2)
+        return -1;
+    return triplePresetIndices[static_cast<size_t>(engineId)].load(std::memory_order_relaxed);
+}
+
+TripleEngineDSPState TripleVerbAudioProcessor::getTripleEngineStateCopy(int engineId) const noexcept {
+    if (engineId < 0 || engineId > 2)
+        return {};
+    juce::SpinLock::ScopedLockType lock(triplePresetLock);
+    return tripleStates[static_cast<size_t>(engineId)];
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout TripleVerbAudioProcessor::createParameterLayout() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
+    // Single-mode parameters
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
         "engine", "Engine", juce::StringArray{"FDN 8x8", "Dattorro", "Non-Lin"}, 0));
     params.push_back(std::make_unique<juce::AudioParameterChoice>(
@@ -48,6 +118,37 @@ juce::AudioProcessorValueTreeState::ParameterLayout TripleVerbAudioProcessor::cr
         "width", "Width", juce::NormalisableRange<float>(0.0f, 1.5f, 0.01f), 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "mix", "Mix", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.35f));
+
+    // Triple-Verb multi-engine parameters
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        "tripleMode", "Triple-Verb Mode", false));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "tripleRouting", "Triple Routing", juce::StringArray{"Parallel", "Serial"}, 0));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "tripleOrder", "Triple Engine Order",
+        juce::StringArray{"FDN > DAT > NL", "FDN > NL > DAT", "DAT > FDN > NL",
+                          "DAT > NL > FDN", "NL > FDN > DAT", "NL > DAT > FDN"}, 0));
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(
+        "tripleMasterMix", "Triple Master Mix", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.40f));
+
+    static const char* engTag[3] = { "FDN", "Dattorro", "Non-Lin" };
+    for (int e = 0; e < 3; ++e) {
+        const juce::String idx(e);
+        const juce::String name(engTag[e]);
+
+        params.push_back(std::make_unique<juce::AudioParameterBool>(
+            "tv_en_" + idx, name + " Enable", true));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            "tv_eqLow_" + idx, name + " EQ Low", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            "tv_eqMid_" + idx, name + " EQ Mid", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            "tv_eqHigh_" + idx, name + " EQ High", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            "tv_pan_" + idx, name + " Pan", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.01f), 0.0f));
+        params.push_back(std::make_unique<juce::AudioParameterFloat>(
+            "tv_vol_" + idx, name + " Level", juce::NormalisableRange<float>(-24.0f, 6.0f, 0.1f), 0.0f));
+    }
 
     return { params.begin(), params.end() };
 }
@@ -87,6 +188,22 @@ bool TripleVerbAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts
     return in == juce::AudioChannelSet::stereo() || in == juce::AudioChannelSet::mono();
 }
 
+void TripleVerbAudioProcessor::resetAllTripleStates() {
+    fdnEngine.reset();
+    dattorroEngine.reset();
+    nonLinEngine.reset();
+    eraStage.reset();
+    hpL = hpR = lpL = lpR = 0.0f;
+
+    for (size_t e = 0; e < 3; ++e) {
+        tvPreDelayL[e].reset();
+        tvPreDelayR[e].reset();
+        tvEraStage[e].reset();
+        tvEQ[e].reset();
+        tvHpL[e] = tvHpR[e] = tvLpL[e] = tvLpR[e] = 0.0f;
+    }
+}
+
 void TripleVerbAudioProcessor::prepareToPlay(double sampleRate, int) {
     currentSampleRate = sampleRate;
     preDelayL.prepare(static_cast<int>(sampleRate * 0.30));
@@ -99,12 +216,35 @@ void TripleVerbAudioProcessor::prepareToPlay(double sampleRate, int) {
     smoothPreDelay.reset(sampleRate, 0.025);
     smoothMix.reset(sampleRate, 0.020);
     smoothWidth.reset(sampleRate, 0.020);
+    smoothTripleMix.reset(sampleRate, 0.020);
 
     smoothPreDelay.setCurrentAndTargetValue(apvts.getRawParameterValue("preDelay")->load() * 0.001f * static_cast<float>(sampleRate));
     smoothMix.setCurrentAndTargetValue(apvts.getRawParameterValue("mix")->load());
     smoothWidth.setCurrentAndTargetValue(apvts.getRawParameterValue("width")->load());
+    smoothTripleMix.setCurrentAndTargetValue(apvts.getRawParameterValue("tripleMasterMix")->load());
+
+    for (size_t e = 0; e < 3; ++e) {
+        const juce::String idx(static_cast<int>(e));
+        tvPreDelayL[e].prepare(static_cast<int>(sampleRate * 0.30));
+        tvPreDelayR[e].prepare(static_cast<int>(sampleRate * 0.30));
+        tvEraStage[e].prepare(sampleRate);
+        tvEQ[e].prepare(sampleRate);
+        tvHpL[e] = tvHpR[e] = tvLpL[e] = tvLpR[e] = 0.0f;
+
+        smoothTvPreDelay[e].reset(sampleRate, 0.025);
+        smoothTvVol[e].reset(sampleRate, 0.020);
+        smoothTvPan[e].reset(sampleRate, 0.020);
+
+        const auto st = getTripleEngineStateCopy(static_cast<int>(e));
+        smoothTvPreDelay[e].setCurrentAndTargetValue(st.params.preDelay * 0.001f * static_cast<float>(sampleRate));
+
+        const float volDb = apvts.getRawParameterValue("tv_vol_" + idx)->load();
+        smoothTvVol[e].setCurrentAndTargetValue(juce::Decibels::decibelsToGain(volDb));
+        smoothTvPan[e].setCurrentAndTargetValue(apvts.getRawParameterValue("tv_pan_" + idx)->load());
+    }
 
     lastEngine = static_cast<int>(apvts.getRawParameterValue("engine")->load());
+    wasTripleMode = apvts.getRawParameterValue("tripleMode")->load() > 0.5f;
     hpL = hpR = lpL = lpR = 0.0f;
 }
 
@@ -124,10 +264,10 @@ void TripleVerbAudioProcessor::handleMidiMessages(const juce::MidiBuffer& midiMe
             const int val = msg.getControllerValue();
 
             switch (cc) {
-                case 1:  setNormalizedParam("modDepth",  val); break; // Mod Wheel -> Mod Depth
-                case 14: setNormalizedParam("engine",    val); break; // Engine select
-                case 15: setNormalizedParam("subMode",   val); break; // SubMode select
-                case 16: setNormalizedParam("era",       val); break; // Era select
+                case 1:  setNormalizedParam("modDepth",  val); break;
+                case 14: setNormalizedParam("engine",    val); break;
+                case 15: setNormalizedParam("subMode",   val); break;
+                case 16: setNormalizedParam("era",       val); break;
                 case 20: setNormalizedParam("preDelay",  val); break;
                 case 21: setNormalizedParam("decay",     val); break;
                 case 22: setNormalizedParam("size",      val); break;
@@ -139,7 +279,7 @@ void TripleVerbAudioProcessor::handleMidiMessages(const juce::MidiBuffer& midiMe
                 case 28: setNormalizedParam("highCut",   val); break;
                 case 29: setNormalizedParam("width",     val); break;
                 case 64: midiFreezeActive.store(val >= 64, std::memory_order_relaxed); break;
-                case 91: setNormalizedParam("mix",       val); break; // GM Reverb Send -> Mix
+                case 91: setNormalizedParam("mix",       val); break;
                 default: break;
             }
         } else if (msg.isProgramChange()) {
@@ -180,7 +320,184 @@ void TripleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         return;
 
     const bool freeze = midiFreezeActive.load(std::memory_order_relaxed);
+    const bool isTriple = apvts.getRawParameterValue("tripleMode")->load() > 0.5f;
 
+    if (isTriple != wasTripleMode) {
+        resetAllTripleStates();
+        wasTripleMode = isTriple;
+    }
+
+    float* chL = buffer.getWritePointer(0);
+    float* chR = buffer.getWritePointer(1);
+    const float srF = static_cast<float>(currentSampleRate);
+    float wetPeak = 0.0f;
+
+    // =========================================================================
+    // TRIPLE-VERB MULTI-ENGINE MODE (Parallel or Serial)
+    // =========================================================================
+    if (isTriple) {
+        const bool isSerial = static_cast<int>(apvts.getRawParameterValue("tripleRouting")->load()) == 1;
+        const int orderIdx  = std::clamp(static_cast<int>(apvts.getRawParameterValue("tripleOrder")->load()), 0, 5);
+
+        std::array<TripleEngineDSPState, 3> localStates{};
+        {
+            juce::SpinLock::ScopedLockType lock(triplePresetLock);
+            localStates = tripleStates;
+        }
+
+        std::array<bool, 3> enabled{};
+        std::array<float, 3> hpCoeff{};
+        std::array<float, 3> lpCoeff{};
+        std::array<float, 3> oneMinusLp{};
+
+        int activeCount = 0;
+        for (size_t e = 0; e < 3; ++e) {
+            const juce::String idx(static_cast<int>(e));
+            enabled[e] = apvts.getRawParameterValue("tv_en_" + idx)->load() > 0.5f;
+            if (enabled[e]) ++activeCount;
+
+            auto& st = localStates[e];
+            st.params.engine = static_cast<int>(e);
+            if (freeze)
+                st.params.decay = 20.0f;
+
+            smoothTvPreDelay[e].setTargetValue(st.params.preDelay * 0.001f * srF);
+
+            const float lowDb  = apvts.getRawParameterValue("tv_eqLow_" + idx)->load();
+            const float midDb  = apvts.getRawParameterValue("tv_eqMid_" + idx)->load();
+            const float highDb = apvts.getRawParameterValue("tv_eqHigh_" + idx)->load();
+            tvEQ[e].updateCoefficients(lowDb, midDb, highDb);
+
+            const float volDb = apvts.getRawParameterValue("tv_vol_" + idx)->load();
+            const float volGain = (volDb <= -23.95f) ? 0.0f : juce::Decibels::decibelsToGain(volDb);
+            smoothTvVol[e].setTargetValue(volGain);
+            smoothTvPan[e].setTargetValue(apvts.getRawParameterValue("tv_pan_" + idx)->load());
+
+            hpCoeff[e]    = 1.0f - std::exp(-juce::MathConstants<float>::twoPi * st.lowCut / srF);
+            lpCoeff[e]    = std::exp(-juce::MathConstants<float>::twoPi * st.highCut / srF);
+            oneMinusLp[e] = 1.0f - lpCoeff[e];
+        }
+
+        if (enabled[0]) fdnEngine.updateBlock(localStates[0].params);
+        if (enabled[1]) dattorroEngine.updateBlock(localStates[1].params);
+        if (enabled[2]) nonLinEngine.updateBlock(localStates[2].params);
+
+        smoothTripleMix.setTargetValue(apvts.getRawParameterValue("tripleMasterMix")->load());
+
+        constexpr float kSqrt2 = 1.41421356237f;
+
+        auto processSingleRow = [&](size_t e, float srcL, float srcR, float& outL, float& outR) noexcept {
+            const float preSamp = smoothTvPreDelay[e].getNextValue();
+            tvPreDelayL[e].push(srcL);
+            tvPreDelayR[e].push(srcR);
+            const float inL = (preSamp > 1.0f) ? tvPreDelayL[e].read(preSamp) : srcL;
+            const float inR = (preSamp > 1.0f) ? tvPreDelayR[e].read(preSamp) : srcR;
+
+            float wL = 0.0f, wR = 0.0f;
+            if (e == 0)      fdnEngine.processSample(inL, inR, wL, wR);
+            else if (e == 1) dattorroEngine.processSample(inL, inR, wL, wR);
+            else             nonLinEngine.processSample(inL, inR, wL, wR);
+
+            tvEraStage[e].process(wL, wR, localStates[e].params.era);
+
+            // Wet Low-Cut & High-Cut from engine's selected preset
+            tvHpL[e] += hpCoeff[e] * (wL - tvHpL[e]);
+            tvHpR[e] += hpCoeff[e] * (wR - tvHpR[e]);
+            wL -= tvHpL[e];
+            wR -= tvHpR[e];
+
+            tvLpL[e] = wL * oneMinusLp[e] + tvLpL[e] * lpCoeff[e];
+            tvLpR[e] = wR * oneMinusLp[e] + tvLpR[e] * lpCoeff[e];
+            wL = tvLpL[e];
+            wR = tvLpR[e];
+
+            // Stereo Width from engine's selected preset
+            const float w = localStates[e].width;
+            const float mid  = 0.5f * (wL + wR);
+            const float side = 0.5f * (wL - wR) * w;
+            wL = mid + side;
+            wR = mid - side;
+
+            // 3-Band Channel Strip EQ
+            tvEQ[e].processSample(wL, wR);
+
+            // Equal-power stereo pan (unity at center) & channel level
+            const float pan = std::clamp(smoothTvPan[e].getNextValue(), -1.0f, 1.0f);
+            const float panAngle = (pan + 1.0f) * 0.5f * juce::MathConstants<float>::halfPi;
+            const float gainL = std::cos(panAngle) * kSqrt2;
+            const float gainR = std::sin(panAngle) * kSqrt2;
+            const float vol   = smoothTvVol[e].getNextValue();
+
+            outL = wL * gainL * vol;
+            outR = wR * gainR * vol;
+        };
+
+        for (int i = 0; i < numSamples; ++i) {
+            const float dryL = chL[i];
+            const float dryR = (numIn > 1) ? chR[i] : dryL;
+
+            float wetL = 0.0f, wetR = 0.0f;
+
+            if (activeCount > 0) {
+                if (!isSerial) {
+                    // Parallel: all enabled engines receive dry input and sum together
+                    for (size_t e = 0; e < 3; ++e) {
+                        if (enabled[e]) {
+                            float rowL = 0.0f, rowR = 0.0f;
+                            processSingleRow(e, dryL, dryR, rowL, rowR);
+                            wetL += rowL;
+                            wetR += rowR;
+                        } else {
+                            smoothTvPreDelay[e].skip(1);
+                            smoothTvPan[e].skip(1);
+                            smoothTvVol[e].skip(1);
+                        }
+                    }
+                } else {
+                    // Serial: signal flows through enabled engines in kOrderTable[orderIdx] order
+                    float sigL = dryL;
+                    float sigR = dryR;
+                    for (int slot = 0; slot < 3; ++slot) {
+                        const auto e = static_cast<size_t>(kOrderTable[orderIdx][slot]);
+                        if (enabled[e]) {
+                            float rowL = 0.0f, rowR = 0.0f;
+                            processSingleRow(e, sigL, sigR, rowL, rowR);
+                            sigL = rowL;
+                            sigR = rowR;
+                        } else {
+                            smoothTvPreDelay[e].skip(1);
+                            smoothTvPan[e].skip(1);
+                            smoothTvVol[e].skip(1);
+                        }
+                    }
+                    wetL = sigL;
+                    wetR = sigR;
+                }
+            } else {
+                for (size_t e = 0; e < 3; ++e) {
+                    smoothTvPreDelay[e].skip(1);
+                    smoothTvPan[e].skip(1);
+                    smoothTvVol[e].skip(1);
+                }
+            }
+
+            wetPeak = std::max(wetPeak, std::max(std::abs(wetL), std::abs(wetR)));
+
+            const float m = smoothTripleMix.getNextValue();
+            const float dryGain = std::cos(m * juce::MathConstants<float>::halfPi);
+            const float wetGain = std::sin(m * juce::MathConstants<float>::halfPi);
+
+            chL[i] = dryL * dryGain + wetL * wetGain;
+            chR[i] = dryR * dryGain + wetR * wetGain;
+        }
+
+        visualizerFIFO.push(wetPeak);
+        return;
+    }
+
+    // =========================================================================
+    // STANDARD SINGLE-ENGINE MODE
+    // =========================================================================
     ReverbParams p;
     p.engine    = std::clamp(static_cast<int>(apvts.getRawParameterValue("engine")->load()), 0, 2);
     p.subMode   = std::clamp(static_cast<int>(apvts.getRawParameterValue("subMode")->load()), 0, 3);
@@ -194,7 +511,6 @@ void TripleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     p.modRate   = apvts.getRawParameterValue("modRate")->load();
     p.modDepth  = apvts.getRawParameterValue("modDepth")->load();
 
-    // Reset newly selected engine cleanly on topology switch to prevent stale tail bursts
     if (p.engine != lastEngine) {
         if (p.engine == 0)      fdnEngine.reset();
         else if (p.engine == 1) dattorroEngine.reset();
@@ -204,7 +520,6 @@ void TripleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         lastEngine = p.engine;
     }
 
-    // Precompute all DSP coefficients once per audio block
     if (p.engine == 0)      fdnEngine.updateBlock(p);
     else if (p.engine == 1) dattorroEngine.updateBlock(p);
     else                    nonLinEngine.updateBlock(p);
@@ -212,19 +527,13 @@ void TripleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float lowCut  = apvts.getRawParameterValue("lowCut")->load();
     const float highCut = apvts.getRawParameterValue("highCut")->load();
 
-    smoothPreDelay.setTargetValue(p.preDelay * 0.001f * static_cast<float>(currentSampleRate));
+    smoothPreDelay.setTargetValue(p.preDelay * 0.001f * srF);
     smoothWidth.setTargetValue(apvts.getRawParameterValue("width")->load());
     smoothMix.setTargetValue(apvts.getRawParameterValue("mix")->load());
 
-    const float srF = static_cast<float>(currentSampleRate);
     const float hpCoeff = 1.0f - std::exp(-juce::MathConstants<float>::twoPi * lowCut / srF);
     const float lpCoeff = std::exp(-juce::MathConstants<float>::twoPi * highCut / srF);
     const float oneMinusLp = 1.0f - lpCoeff;
-
-    float* chL = buffer.getWritePointer(0);
-    float* chR = buffer.getWritePointer(1);
-
-    float wetPeak = 0.0f;
 
     for (int i = 0; i < numSamples; ++i) {
         const float dryL = chL[i];
@@ -243,7 +552,6 @@ void TripleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
         eraStage.process(wetL, wetR, p.era);
 
-        // Wet Low-Cut & High-Cut
         hpL += hpCoeff * (wetL - hpL);
         hpR += hpCoeff * (wetR - hpR);
         wetL -= hpL;
@@ -254,7 +562,6 @@ void TripleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         wetL = lpL;
         wetR = lpR;
 
-        // Stereo Mid/Side Width
         const float w = smoothWidth.getNextValue();
         const float mid  = 0.5f * (wetL + wetR);
         const float side = 0.5f * (wetL - wetR) * w;
@@ -263,7 +570,6 @@ void TripleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
         wetPeak = std::max(wetPeak, std::max(std::abs(wetL), std::abs(wetR)));
 
-        // Equal-power dry/wet mix (smooth, no -6dB mid-position dip)
         const float m = smoothMix.getNextValue();
         const float dryGain = std::cos(m * juce::MathConstants<float>::halfPi);
         const float wetGain = std::sin(m * juce::MathConstants<float>::halfPi);
@@ -278,13 +584,36 @@ void TripleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 void TripleVerbAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
+
+    // Store Triple-Verb selected preset names per engine for DAW session recall
+    const auto& all = presetManager.getAllPresets();
+    for (int e = 0; e < 3; ++e) {
+        const int idx = getTriplePresetIndexForEngine(e);
+        if (idx >= 0 && idx < static_cast<int>(all.size()))
+            xml->setAttribute("triplePresetName_" + juce::String(e), all[static_cast<size_t>(idx)].name);
+    }
+
     copyXmlToBinary(*xml, destData);
 }
 
 void TripleVerbAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
-    if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
+    if (xml != nullptr && xml->hasTagName(apvts.state.getType())) {
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
+
+        const auto& all = presetManager.getAllPresets();
+        for (int e = 0; e < 3; ++e) {
+            const auto savedName = xml->getStringAttribute("triplePresetName_" + juce::String(e), {});
+            if (savedName.isNotEmpty()) {
+                for (int i = 0; i < static_cast<int>(all.size()); ++i) {
+                    if (all[static_cast<size_t>(i)].engine == e && all[static_cast<size_t>(i)].name == savedName) {
+                        setTriplePresetForEngine(e, i);
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }
 
 juce::AudioProcessorEditor* TripleVerbAudioProcessor::createEditor() {

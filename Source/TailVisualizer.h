@@ -73,6 +73,50 @@ private:
     }
 
     void drawTheoreticalEnvelope(juce::Graphics& g, juce::Rectangle<float> plot) {
+        const bool isTriple = processor.apvts.getRawParameterValue("tripleMode")->load() > 0.5f;
+
+        if (isTriple) {
+            // Composite envelope across active Triple-Verb engines
+            float maxDecay = 0.0f;
+            float minPreMs = 250.0f;
+            int activeCount = 0;
+            for (int e = 0; e < 3; ++e) {
+                if (processor.apvts.getRawParameterValue("tv_en_" + juce::String(e))->load() > 0.5f) {
+                    const auto st = processor.getTripleEngineStateCopy(e);
+                    maxDecay = std::max(maxDecay, st.params.decay * (0.75f + 0.25f * st.params.size));
+                    minPreMs = std::min(minPreMs, st.params.preDelay);
+                    ++activeCount;
+                }
+            }
+            if (activeCount == 0)
+                return;
+
+            const float preFrac = std::clamp(minPreMs / 250.0f, 0.0f, 1.0f) * 0.14f;
+            const float startX  = plot.getX() + plot.getWidth() * preFrac;
+            const float tailW   = plot.getRight() - startX;
+            const float effDecay = std::max(0.15f, maxDecay);
+
+            juce::Path curve;
+            curve.startNewSubPath(startX, plot.getBottom());
+            constexpr int kPoints = 96;
+            for (int i = 0; i <= kPoints; ++i) {
+                const float u = static_cast<float>(i) / static_cast<float>(kPoints);
+                const float tSec = u * 6.0f;
+                const float amp = 0.90f * std::pow(10.0f, -1.8f * tSec / effDecay);
+                curve.lineTo(startX + u * tailW, plot.getBottom() - amp * plot.getHeight() * 0.85f);
+            }
+
+            juce::Path fillPath(curve);
+            fillPath.lineTo(plot.getRight(), plot.getBottom());
+            fillPath.closeSubPath();
+
+            g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.10f));
+            g.fillPath(fillPath);
+            g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.45f));
+            g.strokePath(curve, juce::PathStrokeType(1.4f));
+            return;
+        }
+
         const int engine   = static_cast<int>(processor.apvts.getRawParameterValue("engine")->load());
         const int subMode  = static_cast<int>(processor.apvts.getRawParameterValue("subMode")->load());
         const float preMs  = processor.apvts.getRawParameterValue("preDelay")->load();
@@ -152,6 +196,36 @@ private:
     }
 
     void drawStatusOverlay(juce::Graphics& g, juce::Rectangle<float> screen) {
+        const bool isTriple = processor.apvts.getRawParameterValue("tripleMode")->load() > 0.5f;
+
+        g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+
+        if (isTriple) {
+            const bool isSerial = static_cast<int>(processor.apvts.getRawParameterValue("tripleRouting")->load()) == 1;
+            const int orderIdx  = std::clamp(static_cast<int>(processor.apvts.getRawParameterValue("tripleOrder")->load()), 0, 5);
+            static const char* shortNames[3] = { "FDN", "DATTORRO", "NON-LIN" };
+
+            juce::StringArray activeChain;
+            for (int slot = 0; slot < 3; ++slot) {
+                const int e = TripleVerbAudioProcessor::kOrderTable[orderIdx][slot];
+                if (processor.apvts.getRawParameterValue("tv_en_" + juce::String(e))->load() > 0.5f)
+                    activeChain.add(shortNames[e]);
+            }
+
+            juce::String chainStr = activeChain.isEmpty()
+                ? "ALL BYPASSED"
+                : activeChain.joinIntoString(isSerial ? "  ->  " : "  +  ");
+
+            juce::String readout = juce::String(isSerial ? "SERIAL  |  " : "PARALLEL  |  ") + chainStr;
+
+            g.setColour(juce::Colour(0xFFE5B869).withAlpha(0.92f));
+            g.drawText(readout, screen.reduced(10.0f, 5.0f), juce::Justification::topRight);
+
+            g.setColour(juce::Colour(0xFFE5B869).withAlpha(0.55f));
+            g.drawText("TRIPLE-VERB MATRIX", screen.reduced(10.0f, 5.0f), juce::Justification::topLeft);
+            return;
+        }
+
         const int engine  = static_cast<int>(processor.apvts.getRawParameterValue("engine")->load());
         const int subMode = static_cast<int>(processor.apvts.getRawParameterValue("subMode")->load());
         const int era     = static_cast<int>(processor.apvts.getRawParameterValue("era")->load());
@@ -170,7 +244,6 @@ private:
                              + juce::String(decay, 2) + "s  |  "
                              + juce::String(eraNames[std::clamp(era, 0, 2)]);
 
-        g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
         g.setColour(juce::Colour(0xFFE5B869).withAlpha(0.88f));
         g.drawText(readout, screen.reduced(10.0f, 5.0f), juce::Justification::topRight);
 

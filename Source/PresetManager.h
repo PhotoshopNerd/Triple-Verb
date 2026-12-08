@@ -33,6 +33,8 @@ public:
 
     juce::StringArray getCategories() const;
     std::vector<int> getPresetIndicesForCategory(const juce::String& category) const;
+    juce::StringArray getCategoriesForEngine(int engineId) const;
+    std::vector<int> getPresetIndicesForEngineAndCategory(int engineId, const juce::String& category) const;
     const std::vector<ReverbPreset>& getAllPresets() const { return presets; }
 
     int getCurrentPresetIndex() const { return currentIndex; }

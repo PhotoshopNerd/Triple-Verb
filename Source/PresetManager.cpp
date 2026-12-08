@@ -64,6 +64,26 @@ std::vector<int> PresetManager::getPresetIndicesForCategory(const juce::String& 
     return indices;
 }
 
+juce::StringArray PresetManager::getCategoriesForEngine(int engineId) const {
+    juce::StringArray cats;
+    cats.add("All");
+    for (const auto& p : presets) {
+        if (p.engine == engineId && !cats.contains(p.category))
+            cats.add(p.category);
+    }
+    return cats;
+}
+
+std::vector<int> PresetManager::getPresetIndicesForEngineAndCategory(int engineId, const juce::String& category) const {
+    std::vector<int> indices;
+    for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
+        const auto& p = presets[static_cast<size_t>(i)];
+        if (p.engine == engineId && (category == "All" || p.category == category))
+            indices.push_back(i);
+    }
+    return indices;
+}
+
 juce::String PresetManager::getCurrentPresetName() const {
     if (currentIndex >= 0 && currentIndex < static_cast<int>(presets.size()))
         return presets[static_cast<size_t>(currentIndex)].name;
