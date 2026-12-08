@@ -51,9 +51,14 @@ private:
         float incoming[64];
         const int count = processor.getVisualizerFIFO().popAll(incoming, 64);
 
+        constexpr float kMinDb = -54.0f;
+        constexpr float kMaxDb = -3.0f;
+
         if (count > 0) {
             for (int i = 0; i < count; ++i) {
-                const float v = std::clamp(incoming[i] * 1.45f, 0.0f, 1.0f);
+                const float db = juce::Decibels::gainToDecibels(incoming[i], kMinDb);
+                const float v  = std::clamp((db - kMinDb) / (kMaxDb - kMinDb), 0.0f, 1.0f);
+
                 smoothedLevel = (v > smoothedLevel) ? (0.65f * v + 0.35f * smoothedLevel)
                                                     : (0.12f * v + 0.88f * smoothedLevel);
                 history[static_cast<size_t>(writePos)] = smoothedLevel;
